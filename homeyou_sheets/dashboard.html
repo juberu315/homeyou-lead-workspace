@@ -3,207 +3,147 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Homeyou Lead Export</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #f3f5f2; color: #172820; font: 16px system-ui, sans-serif; }
-    header { background: #172820; color: #fff; padding: 18px max(24px, calc((100% - 720px) / 2)); white-space: nowrap; font-weight: 650; }
-    main { max-width: 768px; margin: clamp(32px, 8vw, 88px) auto; padding: 0 24px; }
-    h1 { font-size: clamp(32px, 6vw, 48px); letter-spacing: -.05em; margin: 0; }
-    p { color: #4b5c53; line-height: 1.5; }
-    form { background: white; border: 1px solid #dce3db; border-radius: 20px; margin-top: 30px; padding: clamp(20px, 5vw, 36px); }
-    label { display: grid; gap: 8px; font-size: 14px; font-weight: 650; }
-    input { width: 100%; background: #fafbf9; border: 1px solid #aebdb2; border-radius: 8px; padding: 11px 12px; min-height: 46px; color: inherit; font: inherit; }
-    .dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin: 22px 0; }
-    button { border: 0; border-radius: 8px; background: #216247; color: #fff; padding: 12px 24px; font: inherit; font-weight: 650; cursor: pointer; }
-    button:disabled { opacity: .65; cursor: progress; }
-    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-    .schedule { margin-top: 24px; padding-top: 20px; border-top: 1px solid #dce3db; }
-    .schedule input { max-width: 260px; }
-    .schedule button { margin-top: 12px; }
-    #schedules { padding-left: 20px; }
-    #schedules li { margin-bottom: 8px; }
-    #schedules button { margin-left: 8px; padding: 4px 10px; }
-    .worker { background: white; border: 1px solid #dce3db; border-radius: 12px; padding: 14px 16px; }
-    .worker p { margin: 4px 0 0; font-size: 14px; }
-    button[value="export"] { background: #e8efe9; color: #172820; }
-    a { color: #216247; }
-    :focus-visible { outline: 3px solid #638d73; outline-offset: 3px; }
-    #status { margin: 14px 0 0; }
-    #status:empty { display: none; }
-    #status.error { color: #a02222; }
-  </style>
+  <title>Lead Workspace · Homeyou</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
 </head>
 <body>
-  <header>Homeyou Lead Export</header>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Homeyou Lead Workspace">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Homeyou <span class="brand-divider">/</span> <span class="brand-product">Lead Workspace</span></span>
+      </a>
+      <a href="#activity" class="top-link">Schedule activity <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
   <main>
-    <h1>Export account leads</h1>
-    <p>Enter your Homeyou short link and choose the dates to export.</p>
-    <form id="export-form">
-      <label>Account short link
-        <input name="short_link" type="url" required placeholder="https://homeyou.com/r/…" autocomplete="off">
-      </label>
-      <div class="dates">
-        <label>Start date <input name="start" type="date" required></label>
-        <label>End date <input name="end" type="date" required></label>
+    <div class="intro">
+      <div>
+        <h1>Lead workspace</h1>
+        <p>Manage your Homeyou accounts, exports, and daily saves.</p>
       </div>
-      <div class="actions">
-        <button type="submit" value="save">Save to Google Sheets</button>
-        <button type="submit" value="export">Download CSV</button>
+      <div class="timezone"><span aria-hidden="true">◷</span> Pacific time</div>
+    </div>
+
+    <section class="summary" aria-label="Workspace overview">
+      <div class="metric">
+        <span class="metric-label">Accounts</span>
+        <strong id="account-count">0</strong>
+        <span class="metric-note">Saved or found in schedules</span>
       </div>
-      <div class="schedule">
-        <div class="dates">
-          <label>Daily time (Pacific) <input name="daily_time" type="time" min="03:00" max="05:00" value="04:00"></label>
+      <div class="metric">
+        <span class="metric-label">Active daily saves</span>
+        <strong id="active-count">—</strong>
+        <span class="metric-note" id="next-run">Checking schedules…</span>
+      </div>
+      <div class="metric worker">
+        <span class="metric-label">Scheduler</span>
+        <strong class="worker-value"><span id="worker-dot" class="worker-dot"></span><span id="worker-state">Checking…</span></strong>
+        <span class="metric-note" id="worker-detail">Windows background worker</span>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <aside class="card account-panel" aria-labelledby="accounts-heading">
+        <div class="panel-heading">
+          <h2 id="accounts-heading">Accounts</h2>
+          <button type="button" class="icon-button" id="add-account" aria-label="Add account" title="Add account"><span class="icon icon-add" aria-hidden="true"></span></button>
         </div>
-        <p>Each scheduled run saves leads from the previous day in Pacific time.</p>
-        <button type="submit" value="schedule" formnovalidate>Start daily saves</button>
+        <label class="sr-only" for="account-search">Search accounts</label>
+        <input id="account-search" type="search" placeholder="Search accounts">
+        <ul class="account-list" id="accounts"></ul>
+        <p id="account-empty" class="muted"></p>
+      </aside>
+
+      <section class="controls" aria-label="Lead actions">
+        <div class="card target">
+          <label for="short-link">Account short link</label>
+          <div class="target-fields">
+            <input id="short-link" type="url" required placeholder="https://homeyou.com/r/…" autocomplete="off" spellcheck="false">
+            <button type="button" class="icon-button secondary" id="edit-account" aria-label="Save account shortcut" title="Save account shortcut" hidden><span class="icon icon-bookmark" aria-hidden="true"></span></button>
+          </div>
+          <p class="feedback" id="account-status" role="status"></p>
+        </div>
+        <div class="action-grid">
+          <form class="card operation" id="save-form" data-action="save" aria-labelledby="save-heading">
+            <div class="operation-heading">
+              <h2 id="save-heading">Save to Google Sheets</h2>
+              <button class="icon-button primary" type="submit" aria-label="Save to Google Sheets" title="Save to Google Sheets"><span class="icon icon-sheet" aria-hidden="true"></span></button>
+            </div>
+            <p>Send leads from this date range to the account tab.</p>
+            <div class="dates">
+              <label>Start date <input name="start" type="date" required></label>
+              <label>End date <input name="end" type="date" required></label>
+            </div>
+            <p class="feedback" role="status"></p>
+          </form>
+          <form class="card operation" id="export-form" data-action="export" aria-labelledby="export-heading">
+            <div class="operation-heading">
+              <h2 id="export-heading">Download CSV</h2>
+              <button class="icon-button primary" type="submit" aria-label="Download CSV" title="Download CSV"><span class="icon icon-download" aria-hidden="true"></span></button>
+            </div>
+            <p>Download leads from this date range.</p>
+            <div class="dates">
+              <label>Start date <input name="start" type="date" required></label>
+              <label>End date <input name="end" type="date" required></label>
+            </div>
+            <p class="feedback" role="status"></p>
+          </form>
+          <form class="card operation schedule-card" id="schedule-form" data-action="schedule" aria-labelledby="daily-heading">
+            <div class="operation-heading">
+              <h2 id="daily-heading">Daily automation</h2>
+              <button class="icon-button primary" type="submit" aria-label="Start daily saves" title="Start daily saves"><span class="icon icon-start" aria-hidden="true"></span></button>
+            </div>
+            <p>Save the previous Pacific day's leads to Google Sheets.</p>
+            <div class="dates">
+              <label>Daily time (Pacific) <input name="daily_time" type="time" min="03:00" max="05:00" value="04:00" required></label>
+            </div>
+            <p class="feedback" role="status"></p>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <section class="card activity" id="activity" aria-labelledby="schedule-heading">
+      <div class="activity-header">
+        <div><h2 id="schedule-heading">Scheduled saves</h2><p>Track runs and stop daily saves by account.</p></div>
+        <div class="filters">
+          <label class="sr-only" for="schedule-account">Filter by account</label>
+          <select id="schedule-account"><option value="">All accounts</option></select>
+          <label class="sr-only" for="schedule-filter">Filter by status</label>
+          <select id="schedule-filter">
+            <option value="">All statuses</option>
+            <option value="active">Active</option>
+            <option value="saved">Saved</option>
+            <option value="failed">Failed</option>
+            <option value="stopped">Stopped</option>
+          </select>
+        </div>
       </div>
-      <p id="status" role="status" aria-live="polite"></p>
-    </form>
-    <section aria-labelledby="schedule-heading">
-      <h2 id="schedule-heading">Scheduled saves</h2>
-      <div class="worker">
-        <strong id="worker-state">Checking scheduler…</strong>
-        <p id="worker-detail"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Account</th><th scope="col">Run time <span>PT</span></th><th scope="col">Lead dates</th><th scope="col">Status / last result</th><th scope="col" aria-label="Actions"></th></tr></thead>
+          <tbody id="schedules"></tbody>
+        </table>
       </div>
-      <p id="schedule-status"></p>
-      <ul id="schedules"></ul>
+      <p class="empty-table" id="schedule-status">Loading schedules…</p>
+      <p class="feedback" id="activity-status" role="status" aria-live="polite"></p>
     </section>
   </main>
-  <script>
-    const form = document.querySelector('#export-form');
-    const status = document.querySelector('#status');
-    const buttons = form.querySelectorAll('button');
-    const scheduleList = document.querySelector('#schedules');
-    const scheduleStatus = document.querySelector('#schedule-status');
-    const workerState = document.querySelector('#worker-state');
-    const workerDetail = document.querySelector('#worker-detail');
-    const pacificTime = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
-      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short'
-    });
-    const end = new Date();
-    const start = new Date(end);
-    start.setDate(start.getDate() - 2);
-    for (const [name, date] of Object.entries({ start, end })) {
-      form.elements[name].value = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-        .toISOString().slice(0, 10);
-    }
 
-    async function refreshSchedules() {
-      try {
-        const response = await fetch('/api/schedules');
-        if (!response.ok) throw new Error();
-        const { jobs, last_check } = await response.json();
-        const running = jobs.find(job => job.status === 'Running');
-        const recent = last_check && Date.now() / 1000 - last_check < 180;
-        const active = running && Date.now() / 1000 - running.claimed < 3600;
-        workerState.textContent = active ? `Running account ${running.code}`
-          : recent ? 'Scheduler ready' : last_check ? 'Scheduler check-in overdue' : 'Waiting for first scheduler check-in';
-        workerDetail.textContent = active ? `Started ${pacificTime.format(running.claimed * 1000)}`
-          : last_check ? `Last checked ${pacificTime.format(last_check * 1000)}` : '';
-        scheduleStatus.textContent = jobs.length ? '' : 'No saves scheduled.';
-        scheduleList.replaceChildren(...jobs.map(job => {
-          const item = document.createElement('li');
-          const time = job.daily_time || '04:00';
-          const leadDates = job.start === job.end ? job.start : `${job.start} to ${job.end}`;
-          item.textContent = `${job.code} · ${job.run_date} at ${time.slice(1)} a.m. Pacific${job.daily_time ? ' daily' : ''} · Leads ${leadDates} · ${job.status}`;
-          if (job.detail) item.textContent += ` (${job.detail})`;
-          if (job.daily_time && ['Scheduled', 'Running'].includes(job.status)) {
-            const stop = document.createElement('button');
-            stop.textContent = 'Stop';
-            stop.addEventListener('click', () => stopSchedule(job.id));
-            item.append(stop);
-          }
-          return item;
-        }));
-      } catch {
-        workerState.textContent = 'Scheduler status unavailable';
-        workerDetail.textContent = '';
-      }
-    }
-
-    async function stopSchedule(id) {
-      status.className = '';
-      try {
-        const response = await fetch('/api/stop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id })
-        });
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.error || 'Could not stop daily saves.');
-        }
-        status.textContent = 'Daily saves stopped. A save already in progress may finish.';
-        await refreshSchedules();
-      } catch (error) {
-        status.className = 'error';
-        status.textContent = error.message;
-      }
-    }
-
-    refreshSchedules();
-    setInterval(refreshSchedules, 5000);
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const action = event.submitter?.value || 'save';
-      const values = Object.fromEntries(new FormData(form));
-      status.className = '';
-      if (action !== 'schedule' && values.start > values.end) {
-        status.className = 'error';
-        status.textContent = 'The start date must be on or before the end date.';
-        return;
-      }
-      buttons.forEach(button => button.disabled = true);
-      const progress = {save: 'Saving leads to Google Sheets…', export: 'Requesting your lead export…', schedule: 'Creating your schedule…'};
-      status.textContent = progress[action];
-      try {
-        const response = await fetch(`/api/${action}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(values)
-        });
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
-          throw new Error(error.error || 'The export could not be completed.');
-        }
-        if (action === 'schedule') {
-          const result = await response.json();
-          status.textContent = `Daily saves will start ${result.run_date} at ${values.daily_time.slice(1)} a.m. Pacific time.`;
-          await refreshSchedules();
-          return;
-        }
-        if (action === 'save') {
-          const result = await response.json();
-          const tab = document.createElement('a');
-          tab.href = result.url;
-          tab.target = '_blank';
-          tab.rel = 'noopener';
-          tab.textContent = result.tab;
-          status.replaceChildren(
-            `Added ${result.added} and skipped ${result.existing} already saved in `, tab, '.'
-          );
-          return;
-        }
-        const url = URL.createObjectURL(await response.blob());
-        const download = document.createElement('a');
-        const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/);
-        download.href = url;
-        download.download = filename?.[1] || 'homeyou-leads.csv';
-        document.body.append(download);
-        download.click();
-        download.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
-        status.textContent = 'Download started.';
-      } catch (error) {
-        status.className = 'error';
-        status.textContent = error.message;
-      } finally {
-        buttons.forEach(button => button.disabled = false);
-      }
-    });
-  </script>
+  <dialog id="account-dialog" aria-labelledby="dialog-heading">
+    <form id="account-form">
+      <div class="panel-heading"><h2 id="dialog-heading">Add account</h2><button class="icon-button" type="button" id="close-dialog" aria-label="Close dialog" title="Close dialog"><span class="icon icon-close" aria-hidden="true"></span></button></div>
+      <label>Account name <span class="optional">(optional)</span><input name="label" maxlength="60" placeholder="e.g. Los Angeles"></label>
+      <label>Homeyou short link <input name="link" type="url" required placeholder="https://homeyou.com/r/…" autocomplete="off" spellcheck="false"></label>
+      <p id="account-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="icon-button danger" id="remove-account" aria-label="Remove shortcut" title="Remove shortcut" hidden><span class="icon icon-trash" aria-hidden="true"></span></button>
+        <button type="submit" class="icon-button primary" id="keep-account" aria-label="Save account" title="Save account"><span class="icon icon-check" aria-hidden="true"></span></button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

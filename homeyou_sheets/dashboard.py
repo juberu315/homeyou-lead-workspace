@@ -27,6 +27,11 @@ EXPORT_URL = f"https://{PRO_HOST}/leads/export"
 REDIRECT_HOSTS = {"homeyou.com", "www.homeyou.com", PRO_HOST}
 SHORT_LINK = re.compile(r"https://(?:homeyou\.com|www\.homeyou\.com|pro\.homeyou\.com)/r/([a-zA-Z0-9]+)/?")
 SESSION_COOKIE = re.compile(r"PHPSESSID=[a-zA-Z0-9,-]+")
+DASHBOARD_FILES = {
+    "/": ("dashboard.html", "text/html; charset=utf-8"),
+    "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+    "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+}
 
 
 class ExportError(Exception):
@@ -165,14 +170,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
-        if self.path not in {"/", "/api/schedules"} or not self.is_local_request():
+        if not self.is_local_request():
             self.send_error(404)
             return
         if self.path == "/api/schedules":
             self.send_content(200, "application/json", json.dumps(self.server.scheduler.monitor()).encode())
             return
-        page = Path(__file__).with_name("dashboard.html").read_bytes()
-        self.send_content(200, "text/html; charset=utf-8", page)
+        asset = DASHBOARD_FILES.get(self.path)
+        if asset is None:
+            self.send_error(404)
+            return
+        filename, content_type = asset
+        self.send_content(200, content_type, Path(__file__).with_name(filename).read_bytes())
 
     def do_POST(self):
         if self.path not in {"/api/export", "/api/save", "/api/schedule", "/api/stop"} or not self.is_local_request():

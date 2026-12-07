@@ -26,6 +26,10 @@ python -m homeyou_sheets.dashboard
 
 Open [the local dashboard](http://127.0.0.1:8765), enter your short link, and select a date range. **Download CSV** downloads the Homeyou export. **Save to Google Sheets** saves directly to a tab named after the short link ID, creating the tab when needed and skipping Lead IDs already saved there.
 
+Use **Add account** to name and save shortcuts in your browser. Select an
+account to fill its short link and see its schedules, or use the activity
+filters to review several accounts.
+
 ## Daily saves
 
 On Windows, register the background worker once from PowerShell.
