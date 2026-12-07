@@ -274,10 +274,12 @@ that issued `HOMEYOU_SESSION_COOKIE`. The dashboard obtains missing or expired
 cookies through the short link and keeps successful sessions in memory for
 the current dashboard run.
 
-To schedule a one-time save, enter the lead date range, choose a **Schedule
-date**, and select **Schedule save**. The job becomes due at 4:00 a.m. in
-America/Los_Angeles, including daylight saving time. The dashboard lists
-scheduled jobs and their results.
+To start daily saves, enter your short link, choose a time between
+3:00 and 5:00 a.m. Pacific, then select **Start daily saves**. The first run
+is today if that time is still ahead, or tomorrow if it has passed. Each run
+saves leads from the previous Pacific calendar day. The dashboard shows
+the next run and the last result. Select **Stop** to prevent future runs.
+A save already in progress can finish.
 
 On Windows, run `.\register-scheduler.ps1` once from PowerShell after
 installing the project requirements. Windows Task Scheduler checks for due

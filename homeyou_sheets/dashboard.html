@@ -23,6 +23,9 @@
     .schedule button { margin-top: 12px; }
     #schedules { padding-left: 20px; }
     #schedules li { margin-bottom: 8px; }
+    #schedules button { margin-left: 8px; padding: 4px 10px; }
+    .worker { background: white; border: 1px solid #dce3db; border-radius: 12px; padding: 14px 16px; }
+    .worker p { margin: 4px 0 0; font-size: 14px; }
     button[value="export"] { background: #e8efe9; color: #172820; }
     a { color: #216247; }
     :focus-visible { outline: 3px solid #638d73; outline-offset: 3px; }
@@ -49,14 +52,20 @@
         <button type="submit" value="export">Download CSV</button>
       </div>
       <div class="schedule">
-        <label>Schedule date <input name="run_date" type="date"></label>
-        <p>Save the selected lead range at 4:00 a.m. Pacific time on this date.</p>
-        <button type="submit" value="schedule">Schedule save</button>
+        <div class="dates">
+          <label>Daily time (Pacific) <input name="daily_time" type="time" min="03:00" max="05:00" value="04:00"></label>
+        </div>
+        <p>Each scheduled run saves leads from the previous day in Pacific time.</p>
+        <button type="submit" value="schedule" formnovalidate>Start daily saves</button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
     </form>
     <section aria-labelledby="schedule-heading">
       <h2 id="schedule-heading">Scheduled saves</h2>
+      <div class="worker">
+        <strong id="worker-state">Checking scheduler…</strong>
+        <p id="worker-detail"></p>
+      </div>
       <p id="schedule-status"></p>
       <ul id="schedules"></ul>
     </section>
@@ -67,6 +76,12 @@
     const buttons = form.querySelectorAll('button');
     const scheduleList = document.querySelector('#schedules');
     const scheduleStatus = document.querySelector('#schedule-status');
+    const workerState = document.querySelector('#worker-state');
+    const workerDetail = document.querySelector('#worker-detail');
+    const pacificTime = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short'
+    });
     const end = new Date();
     const start = new Date(end);
     start.setDate(start.getDate() - 2);
@@ -79,28 +94,64 @@
       try {
         const response = await fetch('/api/schedules');
         if (!response.ok) throw new Error();
-        const jobs = await response.json();
+        const { jobs, last_check } = await response.json();
+        const running = jobs.find(job => job.status === 'Running');
+        const recent = last_check && Date.now() / 1000 - last_check < 180;
+        const active = running && Date.now() / 1000 - running.claimed < 3600;
+        workerState.textContent = active ? `Running account ${running.code}`
+          : recent ? 'Scheduler ready' : last_check ? 'Scheduler check-in overdue' : 'Waiting for first scheduler check-in';
+        workerDetail.textContent = active ? `Started ${pacificTime.format(running.claimed * 1000)}`
+          : last_check ? `Last checked ${pacificTime.format(last_check * 1000)}` : '';
         scheduleStatus.textContent = jobs.length ? '' : 'No saves scheduled.';
         scheduleList.replaceChildren(...jobs.map(job => {
           const item = document.createElement('li');
-          item.textContent = `${job.code} · ${job.run_date} at 4:00 a.m. Pacific · Leads ${job.start} to ${job.end} · ${job.status}`;
+          const time = job.daily_time || '04:00';
+          const leadDates = job.start === job.end ? job.start : `${job.start} to ${job.end}`;
+          item.textContent = `${job.code} · ${job.run_date} at ${time.slice(1)} a.m. Pacific${job.daily_time ? ' daily' : ''} · Leads ${leadDates} · ${job.status}`;
           if (job.detail) item.textContent += ` (${job.detail})`;
+          if (job.daily_time && ['Scheduled', 'Running'].includes(job.status)) {
+            const stop = document.createElement('button');
+            stop.textContent = 'Stop';
+            stop.addEventListener('click', () => stopSchedule(job.id));
+            item.append(stop);
+          }
           return item;
         }));
       } catch {
-        scheduleStatus.textContent = 'Could not load scheduled saves.';
+        workerState.textContent = 'Scheduler status unavailable';
+        workerDetail.textContent = '';
+      }
+    }
+
+    async function stopSchedule(id) {
+      status.className = '';
+      try {
+        const response = await fetch('/api/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.error || 'Could not stop daily saves.');
+        }
+        status.textContent = 'Daily saves stopped. A save already in progress may finish.';
+        await refreshSchedules();
+      } catch (error) {
+        status.className = 'error';
+        status.textContent = error.message;
       }
     }
 
     refreshSchedules();
-    setInterval(refreshSchedules, 30000);
+    setInterval(refreshSchedules, 5000);
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const action = event.submitter?.value || 'save';
       const values = Object.fromEntries(new FormData(form));
       status.className = '';
-      if (values.start > values.end) {
+      if (action !== 'schedule' && values.start > values.end) {
         status.className = 'error';
         status.textContent = 'The start date must be on or before the end date.';
         return;
@@ -119,7 +170,8 @@
           throw new Error(error.error || 'The export could not be completed.');
         }
         if (action === 'schedule') {
-          status.textContent = `Save scheduled for ${values.run_date} at 4:00 a.m. Pacific time.`;
+          const result = await response.json();
+          status.textContent = `Daily saves will start ${result.run_date} at ${values.daily_time.slice(1)} a.m. Pacific time.`;
           await refreshSchedules();
           return;
         }

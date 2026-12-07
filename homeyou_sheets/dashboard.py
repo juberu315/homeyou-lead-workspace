@@ -169,13 +169,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if self.path == "/api/schedules":
-            self.send_content(200, "application/json", json.dumps(self.server.scheduler.list()).encode())
+            self.send_content(200, "application/json", json.dumps(self.server.scheduler.monitor()).encode())
             return
         page = Path(__file__).with_name("dashboard.html").read_bytes()
         self.send_content(200, "text/html; charset=utf-8", page)
 
     def do_POST(self):
-        if self.path not in {"/api/export", "/api/save", "/api/schedule"} or not self.is_local_request():
+        if self.path not in {"/api/export", "/api/save", "/api/schedule", "/api/stop"} or not self.is_local_request():
             self.send_json_error(404, "Invalid dashboard request.")
             return
         try:
@@ -185,11 +185,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Send a Homeyou short link and a date range.")
-            code, start, end = parse_export(data)
-            if self.path == "/api/schedule":
-                self.server.scheduler.add(code, start, end, data.get("run_date"))
-                self.send_content(201, "application/json", b'{"scheduled": true}')
+            if self.path == "/api/stop":
+                self.server.scheduler.stop(data.get("id"))
+                self.send_content(200, "application/json", b'{"stopped": true}')
                 return
+            if self.path == "/api/schedule":
+                code = short_code(data.get("short_link"))
+                run_date = self.server.scheduler.add(code, None, None, None, data.get("daily_time") or "")
+                self.send_content(201, "application/json", json.dumps({"run_date": run_date.isoformat()}).encode())
+                return
+            code, start, end = parse_export(data)
         except (json.JSONDecodeError, UnicodeDecodeError):
             self.send_json_error(400, "The dashboard sent an invalid request.")
             return
