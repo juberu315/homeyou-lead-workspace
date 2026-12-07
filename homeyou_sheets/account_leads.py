@@ -4,10 +4,9 @@ import csv
 import io
 import os
 
+import gspread
 from gspread.exceptions import WorksheetNotFound
 from gspread.utils import rowcol_to_a1
-
-from .upload import open_spreadsheet
 
 
 EXCLUDED_COLUMNS = {"Timeframe", "Own Home", "Type", "Price", "Paid"}
@@ -71,7 +70,11 @@ def save_account_leads(tab, export):
     except (UnicodeDecodeError, csv.Error):
         raise LeadSheetError("Homeyou returned an unreadable CSV export.") from None
 
-    spreadsheet = open_spreadsheet(spreadsheet_id, credentials)
+    client = gspread.service_account(
+        filename=credentials,
+        scopes=["https://www.googleapis.com/auth/spreadsheets"],
+    )
+    spreadsheet = client.open_by_key(spreadsheet_id)
     try:
         sheet = spreadsheet.worksheet(tab)
     except WorksheetNotFound:

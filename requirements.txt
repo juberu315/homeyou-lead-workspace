@@ -1,7 +1,4 @@
 gspread>=6.2,<7
 python-dotenv>=1,<2
 requests>=2,<3
-beautifulsoup4>=4.12,<5
-selenium>=4.20,<5
-redis>=6,<8
 tzdata>=2025.2
