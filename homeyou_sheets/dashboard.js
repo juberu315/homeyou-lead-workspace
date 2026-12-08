@@ -23,6 +23,14 @@ let savedAccounts = readAccounts();
 let jobs = [];
 let received = false;
 let editing = null;
+let workerSnapshot = '';
+let remoteTarget = null;
+
+const remoteActions = {
+  save: { label: 'Save to Google Sheets now', icon: 'sheet' },
+  start: { label: 'Start daily saves', icon: 'start' },
+  stop: { label: 'Stop daily saves', icon: 'stop' }
+};
 
 function accountCode(link) {
   return /^https:\/\/(?:homeyou\.com|www\.homeyou\.com|pro\.homeyou\.com)\/r\/([a-zA-Z0-9]+)\/?$/.exec(link.trim())?.[1];
@@ -276,6 +284,127 @@ async function refreshSchedules() {
   }
 }
 
+async function refreshWorkers() {
+  const section = find('#vps-monitor');
+  try {
+    const response = await fetch('/api/workers');
+    if (!response.ok) throw new Error();
+    const snapshot = await response.text();
+    setMessage(find('#remote-status'), '');
+    if (snapshot === workerSnapshot) return;
+    const { workers } = JSON.parse(snapshot);
+    workerSnapshot = snapshot;
+    section.hidden = !workers.length;
+    find('#monitor-link').hidden = section.hidden;
+    const accounts = workers.reduce((count, worker) => count + worker.accounts.length, 0);
+    const online = workers.filter(worker => worker.state === 'Online').length;
+    find('#remote-summary').textContent = online + ' of ' + workers.length + ' workers online · ' + accounts
+      + (accounts === 1 ? ' account' : ' accounts');
+    find('#remote-workers').replaceChildren(...workers.flatMap(worker => {
+      const reports = worker.accounts.length ? worker.accounts : [null];
+      return reports.map(account => {
+        const row = element('tr');
+        const server = element('td');
+        server.append(element('strong', worker.worker), element('span', worker.last_check
+          ? checkTime.format(worker.last_check * 1000) : 'No check-in yet', 'cell-note'));
+        const status = element('td');
+        const badge = element('span', worker.state, 'badge');
+        badge.dataset.state = worker.state.toLowerCase();
+        status.append(badge);
+        const save = element('td', account?.state || '—');
+        if (worker.state === 'Offline' && account) save.append(element('span', 'Last reported', 'cell-note'));
+        const result = element('td');
+        const resultBadge = element('span', account?.last_result || '—', account?.last_result ? 'badge' : '');
+        if (account?.last_result) resultBadge.dataset.state = account.last_result.toLowerCase();
+        result.append(resultBadge);
+        const command = account?.command;
+        if (command) {
+          const commandLine = element('div', '', 'result-command');
+          const commandBadge = element('span', command.state, 'badge');
+          commandBadge.dataset.state = command.state.toLowerCase();
+          commandLine.append(commandBadge, element('span', commandDescription(command), 'cell-note'));
+          result.append(commandLine);
+        }
+        row.append(server, element('td', account?.name || '—'), status, save,
+          element('td', account?.next_run ? checkTime.format(account.next_run * 1000) : '—'), result,
+          remoteControls(worker, account));
+        return row;
+      });
+    }));
+  } catch {
+    if (!section.hidden) setMessage(find('#remote-status'), 'Could not refresh VPS status. The dashboard will retry.', true);
+  }
+}
+
+function commandDescription(command) {
+  const action = remoteActions[command.action].label;
+  const result = command.result;
+  if (!result) return action;
+  if (result.outcome === 'saved') return result.added + ' added · ' + result.existing + ' already saved';
+  if (result.outcome === 'started') return 'First run ' + formatDay(result.run_date);
+  if (result.outcome === 'already_scheduled') return 'Daily saves are already active';
+  if (result.outcome === 'unknown_account') return 'Account is no longer available on this VPS';
+  return result.outcome === 'stopped' ? 'Daily saves stopped' : action + ' could not be completed';
+}
+
+function remoteControls(worker, account) {
+  const cell = element('td');
+  if (!account?.key) {
+    cell.append(element('span', account ? 'View only' : '—', 'cell-note'));
+    return cell;
+  }
+  const controls = element('div', '', 'remote-actions');
+  for (const [action, config] of Object.entries(remoteActions)) {
+    const button = element('button', '', 'icon-button ' + (action === 'stop' ? 'danger' : 'secondary'));
+    button.type = 'button';
+    button.title = config.label + ' for ' + account.name + ' on ' + worker.worker;
+    button.setAttribute('aria-label', button.title);
+    button.disabled = worker.state !== 'Online' || ['Queued', 'Sent'].includes(account.command?.state);
+    const icon = element('span', '', 'icon icon-' + config.icon);
+    icon.setAttribute('aria-hidden', 'true');
+    button.append(icon);
+    button.addEventListener('click', () => openRemoteCommand(worker, account, action));
+    controls.append(button);
+  }
+  cell.append(controls);
+  return cell;
+}
+
+function openRemoteCommand(worker, account, action) {
+  remoteTarget = { worker: worker.worker, account: account.key, action };
+  const remoteForm = find('#remote-form');
+  remoteForm.reset();
+  const yesterday = new Date(pacificDate.format(new Date()) + 'T00:00:00Z');
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  remoteForm.elements.start.value = remoteForm.elements.end.value = yesterday.toISOString().slice(0, 10);
+  find('#remote-heading').textContent = remoteActions[action].label;
+  find('#remote-target').textContent = account.name + ' · ' + worker.worker;
+  find('#remote-dates').hidden = action !== 'save';
+  remoteForm.elements.start.disabled = remoteForm.elements.end.disabled = action !== 'save';
+  find('#remote-time').hidden = remoteForm.elements.time.disabled = action !== 'start';
+  find('#remote-stop-note').hidden = action !== 'stop';
+  setMessage(find('#remote-error'), '');
+  find('#remote-dialog').showModal();
+}
+
+find('#close-remote').addEventListener('click', () => find('#remote-dialog').close());
+find('#remote-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = find('#remote-submit');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const params = Object.fromEntries(new FormData(event.currentTarget));
+    await post('worker-command', { ...remoteTarget, ...params });
+    find('#remote-dialog').close();
+    await refreshWorkers();
+  } catch (error) {
+    setMessage(find('#remote-error'), error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function setMessage(target, message, error = false) {
   target.classList.toggle('error', error);
   target.textContent = message;
@@ -375,6 +504,16 @@ for (const form of operationForms) {
   }
   form.addEventListener('submit', runOperation);
 }
-renderAccounts();
-refreshSchedules();
-setInterval(refreshSchedules, 5000);
+if (document.body.dataset.mode === 'central') {
+  document.title = 'Central Lead Workspace · Homeyou';
+  find('#workspace-title').textContent = 'Central lead workspace';
+  find('#workspace-description').textContent = 'Monitor your VPS workers and manage account saves from one dashboard.';
+  find('#vps-monitor').hidden = false;
+  find('#remote-summary').textContent = 'Checking workers…';
+} else {
+  renderAccounts();
+  refreshSchedules();
+  setInterval(refreshSchedules, 5000);
+}
+refreshWorkers();
+setInterval(refreshWorkers, 5000);

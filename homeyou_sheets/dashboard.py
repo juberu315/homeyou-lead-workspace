@@ -19,6 +19,7 @@ from gspread.exceptions import GSpreadException
 import requests
 
 from .account_leads import LeadSheetError, save_account_leads
+from .monitor import MonitorStore, worker_registry, worker_reporting
 from .scheduler import Scheduler, sheet_write
 
 
@@ -174,17 +175,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if self.path == "/api/schedules":
+            if self.server.central_only:
+                self.send_error(404)
+                return
             self.send_content(200, "application/json", json.dumps(self.server.scheduler.monitor()).encode())
+            return
+        if self.path == "/api/workers":
+            workers = self.server.monitor_store.workers(self.server.worker_registry) if self.server.monitor_store else []
+            self.send_content(200, "application/json", json.dumps({"workers": workers}).encode())
             return
         asset = DASHBOARD_FILES.get(self.path)
         if asset is None:
             self.send_error(404)
             return
         filename, content_type = asset
-        self.send_content(200, content_type, Path(__file__).with_name(filename).read_bytes())
+        content = Path(__file__).with_name(filename).read_bytes()
+        if self.path == "/" and self.server.central_only:
+            content = content.replace(b"<body>", b'<body data-mode="central">', 1)
+        self.send_content(200, content_type, content)
 
     def do_POST(self):
-        if self.path not in {"/api/export", "/api/save", "/api/schedule", "/api/stop"} or not self.is_local_request():
+        if self.path not in {"/api/export", "/api/save", "/api/schedule", "/api/stop", "/api/worker-command"} or not self.is_local_request():
             self.send_json_error(404, "Invalid dashboard request.")
             return
         try:
@@ -192,8 +203,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 0 < length <= 4096:
                 raise ValueError("Send a Homeyou short link and a date range.")
             data = json.loads(self.rfile.read(length))
+            if self.server.central_only and self.path != "/api/worker-command":
+                self.send_json_error(404, "Choose a worker in the VPS monitor.")
+                return
             if not isinstance(data, dict):
                 raise ValueError("Send a Homeyou short link and a date range.")
+            if self.path == "/api/worker-command":
+                if not self.server.monitor_store:
+                    raise ValueError("Configure the VPS monitor first.")
+                self.server.monitor_store.enqueue(self.server.worker_registry, data)
+                self.send_content(202, "application/json", b'{"queued": true}')
+                return
             if self.path == "/api/stop":
                 self.server.scheduler.stop(data.get("id"))
                 self.send_content(200, "application/json", b'{"stopped": true}')
@@ -248,17 +268,35 @@ class DashboardHandler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--run-schedules", action="store_true", help="Run due jobs and exit.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--run-schedules", action="store_true", help="Run due jobs and exit.")
+    mode.add_argument("--central", action="store_true", help="Serve only the central VPS controls.")
     args = parser.parse_args()
     load_dotenv()
-    scheduler = Scheduler()
-    client = ExportClient()
     if args.run_schedules:
-        scheduler.run_due(lambda code, start, end: save_export(client, code, start, end))
+        scheduler = Scheduler()
+        client = ExportClient()
+        def save(code, start, end):
+            return save_export(client, code, start, end)
+
+        with worker_reporting(scheduler.monitor) as reporter:
+            if reporter:
+                reporter.run_command(scheduler, save)
+            scheduler.run_due(save, reporter.send if reporter else None)
         return
+    try:
+        registry = worker_registry()
+        if args.central and not registry:
+            raise ValueError("Set HOMEYOU_MONITOR_WORKERS in .env to register your VPS workers.")
+    except ValueError as error:
+        parser.error(str(error))
     with ThreadingHTTPServer(("127.0.0.1", args.port), DashboardHandler) as server:
-        server.export_client = client
-        server.scheduler = scheduler
+        server.central_only = args.central
+        if not args.central:
+            server.export_client = ExportClient()
+            server.scheduler = Scheduler()
+        server.worker_registry = registry
+        server.monitor_store = MonitorStore() if registry else None
         print(f"Homeyou dashboard running at http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

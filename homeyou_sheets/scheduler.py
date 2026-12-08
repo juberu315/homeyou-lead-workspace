@@ -52,7 +52,7 @@ class Scheduler:
             if "daily_time" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN daily_time TEXT")
 
-    def add(self, code, start, end, run_date, daily_time=None):
+    def add(self, code, start, end, run_date, daily_time=None, *, exclusive=False):
         if daily_time is None:
             clock = time(4)
         else:
@@ -81,6 +81,12 @@ class Scheduler:
         if daily_time is not None:
             start = end = day - timedelta(days=1)
         with closing(connect(self.path)) as db, db:
+            if exclusive:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("""
+                    SELECT 1 FROM jobs WHERE code = ? AND daily_time IS NOT NULL AND status IN ('Scheduled', 'Running')
+                """, (code,)).fetchone():
+                    return None
             cursor = db.execute(
                 """INSERT INTO jobs(code, start, end, run_date, due, daily_time)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -93,6 +99,16 @@ class Scheduler:
             if cursor.rowcount == 0:
                 raise ValueError("A schedule already exists for this account, lead range, and run date.")
         return day
+
+    def start_daily(self, code, daily_time):
+        return self.add(code, None, None, None, daily_time, exclusive=True)
+
+    def stop_daily(self, code):
+        with closing(connect(self.path)) as db, db:
+            db.execute("""
+                UPDATE jobs SET status = 'Stopped'
+                WHERE code = ? AND daily_time IS NOT NULL AND status IN ('Scheduled', 'Running')
+            """, (code,))
 
     def stop(self, job_id):
         if type(job_id) is not int or not 0 < job_id < 2**63:
@@ -118,9 +134,11 @@ class Scheduler:
             job.update(start=start.isoformat(), end=end.isoformat(), run_date=day.isoformat())
         return {"jobs": jobs, "last_check": heartbeat[0] if heartbeat else None}
 
-    def run_due(self, save):
+    def run_due(self, save, report=None):
         with closing(connect(self.path)) as db, db:
             db.execute("INSERT OR REPLACE INTO worker_status VALUES (1, ?)", (now_timestamp(),))
+        if report:
+            report()
         while True:
             now = now_timestamp()
             with closing(connect(self.path)) as db, db:
@@ -135,6 +153,8 @@ class Scheduler:
                 job_id, code, start, end, daily_time, due = job
                 db.execute("UPDATE jobs SET status = 'Running', claimed = ? WHERE id = ?", (now, job_id))
 
+            if report:
+                report()
             start, end, run_date = run_dates(start, end, due, daily_time)
             try:
                 result = save(code, start, end)
@@ -157,6 +177,8 @@ class Scheduler:
                         "UPDATE jobs SET status = ?, detail = ? WHERE id = ? AND claimed = ?",
                         (status, detail, job_id, now),
                     )
+            if report:
+                report()
 
 
 def pacific_timestamp(day, clock):

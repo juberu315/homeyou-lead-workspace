@@ -1,5 +1,6 @@
 .env
 /.homeyou/
+/.homeyou-worker.lock
 /leadergroupinvoice-762e0f46971d.json
 exports
 screenshots

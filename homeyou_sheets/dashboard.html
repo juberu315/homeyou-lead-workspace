@@ -15,19 +15,22 @@
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <span>Homeyou <span class="brand-divider">/</span> <span class="brand-product">Lead Workspace</span></span>
       </a>
-      <a href="#activity" class="top-link">Schedule activity <span aria-hidden="true">↗</span></a>
+      <nav class="top-nav" aria-label="Dashboard sections">
+        <a href="#vps-monitor" class="top-link" id="monitor-link" hidden>VPS monitor</a>
+        <a href="#activity" class="top-link local-only">Schedule activity <span aria-hidden="true">↗</span></a>
+      </nav>
     </div>
   </header>
   <main>
     <div class="intro">
       <div>
-        <h1>Lead workspace</h1>
-        <p>Manage your Homeyou accounts, exports, and daily saves.</p>
+        <h1 id="workspace-title">Lead workspace</h1>
+        <p id="workspace-description">Manage your Homeyou accounts, exports, and daily saves.</p>
       </div>
       <div class="timezone"><span aria-hidden="true">◷</span> Pacific time</div>
     </div>
 
-    <section class="summary" aria-label="Workspace overview">
+    <section class="summary local-only" aria-label="Workspace overview">
       <div class="metric">
         <span class="metric-label">Accounts</span>
         <strong id="account-count">0</strong>
@@ -45,7 +48,20 @@
       </div>
     </section>
 
-    <div class="workspace">
+    <section class="card activity vps-monitor" id="vps-monitor" aria-labelledby="worker-heading" hidden>
+      <div class="activity-header">
+        <div><h2 id="worker-heading">VPS monitor</h2><p id="remote-summary"></p></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Server / last check-in</th><th scope="col">Account</th><th scope="col">Worker</th><th scope="col">Save status</th><th scope="col">Next run (PT)</th><th scope="col">Last result</th><th scope="col">Controls</th></tr></thead>
+          <tbody id="remote-workers"></tbody>
+        </table>
+      </div>
+      <p class="feedback" id="remote-status" role="status"></p>
+    </section>
+
+    <div class="workspace local-only">
       <aside class="card account-panel" aria-labelledby="accounts-heading">
         <div class="panel-heading">
           <h2 id="accounts-heading">Accounts</h2>
@@ -106,7 +122,7 @@
       </section>
     </div>
 
-    <section class="card activity" id="activity" aria-labelledby="schedule-heading">
+    <section class="card activity local-only" id="activity" aria-labelledby="schedule-heading">
       <div class="activity-header">
         <div><h2 id="schedule-heading">Scheduled saves</h2><p>Track runs and stop daily saves by account.</p></div>
         <div class="filters">
@@ -142,6 +158,27 @@
       <div class="dialog-actions">
         <button type="button" class="icon-button danger" id="remove-account" aria-label="Remove shortcut" title="Remove shortcut" hidden><span class="icon icon-trash" aria-hidden="true"></span></button>
         <button type="submit" class="icon-button primary" id="keep-account" aria-label="Save account" title="Save account"><span class="icon icon-check" aria-hidden="true"></span></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="remote-dialog" aria-labelledby="remote-heading">
+    <form id="remote-form">
+      <div class="panel-heading">
+        <h2 id="remote-heading"></h2>
+        <button class="icon-button" type="button" id="close-remote" aria-label="Close dialog" title="Close dialog"><span class="icon icon-close" aria-hidden="true"></span></button>
+      </div>
+      <p class="muted" id="remote-target"></p>
+      <div class="dates" id="remote-dates">
+        <label>Start date <input name="start" type="date" required></label>
+        <label>End date <input name="end" type="date" required></label>
+      </div>
+      <div class="dates" id="remote-time">
+        <label>Daily time (Pacific) <input name="time" type="time" min="03:00" max="05:00" value="04:00" required></label>
+      </div>
+      <p class="muted" id="remote-stop-note">Future saves will stop. A save already in progress may finish.</p>
+      <p class="feedback" id="remote-error" role="status"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="icon-button primary" id="remote-submit" aria-label="Send command" title="Send command"><span class="icon icon-check" aria-hidden="true"></span></button>
       </div>
     </form>
   </dialog>
