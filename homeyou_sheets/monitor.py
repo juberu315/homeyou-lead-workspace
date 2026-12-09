@@ -17,6 +17,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 import requests
 
+from .alerts import whatsapp_alerts
 from .scheduler import STATE_DIR, connect, now_timestamp
 from .remote_actions import (
     ACCOUNT_KEY, COMMAND_ID, COMMAND_TIMEOUT, WorkerCommands, action_params, command_result, execute_command,
@@ -79,9 +80,9 @@ class MonitorStore:
             reports = {worker: (received, json.loads(accounts)) for worker, received, accounts in db.execute(
                 "SELECT worker, received, accounts FROM reports"
             )}
-            latest = {(worker, account): (created, sent, json.loads(params), json.loads(result) if result else None)
-                      for worker, account, created, sent, params, result in db.execute("""
-                          SELECT worker, account, created, sent, params, result FROM commands
+            latest = {(worker, account): (command_id, created, sent, json.loads(params), json.loads(result) if result else None)
+                      for worker, account, command_id, created, sent, params, result in db.execute("""
+                          SELECT worker, account, id, created, sent, params, result FROM commands
                           WHERE rowid IN (SELECT MAX(rowid) FROM commands GROUP BY worker, account)
                       """)}
         now = now_timestamp()
@@ -92,9 +93,10 @@ class MonitorStore:
             for account in accounts:
                 command = latest.get((worker, account.get("key")))
                 if command:
-                    created, sent, params, result = command
+                    command_id, created, sent, params, result = command
                     account["command"] = {
-                        "action": params["action"], "state": command_state(now, created, sent, result), "result": result,
+                        "id": command_id, "action": params["action"],
+                        "state": command_state(now, created, sent, result), "result": result,
                     }
             workers.append({"worker": worker, "last_check": received, "state": state, "accounts": accounts})
         return workers
@@ -393,7 +395,8 @@ def main():
         server.store = MonitorStore()
         print(f"Status receiver running at http://127.0.0.1:{server.server_port}/api/heartbeat", flush=True)
         try:
-            server.serve_forever()
+            with whatsapp_alerts(server.store, registry):
+                server.serve_forever()
         except KeyboardInterrupt:
             pass
 
