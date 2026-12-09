@@ -120,6 +120,14 @@ HOMEYOU_ULTRAMSG_TOKEN=YOUR_ULTRAMSG_TOKEN
 HOMEYOU_WHATSAPP_GROUP_ID=YOUR_GROUP_ID_ENDING_IN_@g.us
 ```
 
+To show VPS IPs on the **Account** line of alerts, add the following to the
+central `.env`. Use the same worker IDs as in `HOMEYOU_MONITOR_WORKERS`
+and replace the example addresses with your VPS IPs.
+
+```dotenv
+HOMEYOU_WHATSAPP_VPS_IPS='{"west-vps":"203.0.113.10","east-vps":"203.0.113.11"}'
+```
+
 ### Post to a WhatsApp group with Meta
 
 Use an Official Business Account with Meta's Groups API. Create the alert
@@ -141,3 +149,10 @@ HOMEYOU_WHATSAPP_GROUP_ID=YOUR_API_GROUP_ID
 Alerts run while the central receiver is up, including when the dashboard
 is closed. An outage of the central VPS or the receiver itself needs
 independent uptime monitoring.
+
+If a worker appears **Offline** and no message arrives, run
+`python -m homeyou_sheets.monitor --alert-status` on the central VPS. It
+reports configuration errors, pending alerts, and whether the provider
+accepted the last attempt. Provider acceptance does not confirm delivery
+to the group. Check the message status in UltraMsg if it accepted the
+alert. A worker marked **Waiting** has never checked in.

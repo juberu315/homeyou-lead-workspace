@@ -17,7 +17,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 import requests
 
-from .alerts import whatsapp_alerts
+from .alerts import print_alert_status, whatsapp_alerts
 from .scheduler import STATE_DIR, connect, now_timestamp
 from .remote_actions import (
     ACCOUNT_KEY, COMMAND_ID, COMMAND_TIMEOUT, WorkerCommands, action_params, command_result, execute_command,
@@ -382,6 +382,7 @@ def worker_reporting(monitor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--alert-status", action="store_true", help="Show alert setup and recent delivery status without sending a message.")
     args = parser.parse_args()
     load_dotenv()
     try:
@@ -390,6 +391,9 @@ def main():
             raise ValueError("Configure HOMEYOU_MONITOR_WORKERS before starting the receiver.")
     except ValueError as error:
         parser.error(str(error))
+    if args.alert_status:
+        print_alert_status(MonitorStore(), registry)
+        return
     with ThreadingHTTPServer(("127.0.0.1", args.port), StatusReceiver) as server:
         server.registry = registry
         server.store = MonitorStore()
