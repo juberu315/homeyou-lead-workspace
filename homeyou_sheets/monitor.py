@@ -279,7 +279,10 @@ class Reporter:
                     json=payload, timeout=(2, 4), allow_redirects=False,
                 )
                 if response.status_code != (200 if poll else 204):
-                    logging.warning("Monitor receiver returned HTTP %s.", response.status_code)
+                    if response.status_code == 401:
+                        logging.warning("Monitor receiver rejected the worker credentials. Match HOMEYOU_MONITOR_WORKER and HOMEYOU_MONITOR_TOKEN to the central registry.")
+                    else:
+                        logging.warning("Monitor receiver returned HTTP %s.", response.status_code)
                     return False, None, {}
                 return True, response.json().get("command") if poll else None, codes
             except (requests.RequestException, sqlite3.Error, ValueError):
@@ -317,23 +320,34 @@ def worker_reporting(monitor):
     try:
         worker = os.getenv("HOMEYOU_MONITOR_WORKER", "")
         token = os.getenv("HOMEYOU_MONITOR_TOKEN", "")
-        target = urlsplit(url)
+        url_error = "HOMEYOU_MONITOR_URL must be an HTTPS URL ending in /api/heartbeat, or http://127.0.0.1:8766/api/heartbeat for an SSH tunnel."
+        try:
+            target = urlsplit(url)
+            port = target.port
+        except ValueError:
+            raise ValueError(url_error) from None
         if (
-            not target.hostname or target.username or target.password or target.query or target.fragment
+            not target.hostname or target.username or target.password or target.query or target.fragment or port == 0
             or target.path != "/api/heartbeat"
             or (target.scheme != "https" and not (
                 target.scheme == "http" and target.hostname in {"localhost", "127.0.0.1", "::1"}
             ))
-            or not WORKER_ID.fullmatch(worker) or not valid_token(token)
         ):
-            raise ValueError("Invalid worker reporting settings.")
-        names = json.loads(os.getenv("HOMEYOU_MONITOR_ACCOUNTS") or "{}")
+            raise ValueError(url_error)
+        if not WORKER_ID.fullmatch(worker):
+            raise ValueError("HOMEYOU_MONITOR_WORKER needs a worker ID such as worker-1.")
+        if not valid_token(token):
+            raise ValueError("HOMEYOU_MONITOR_TOKEN must be 32–128 characters using letters, numbers, underscores, or hyphens.")
+        try:
+            names = json.loads(os.getenv("HOMEYOU_MONITOR_ACCOUNTS") or "{}")
+        except ValueError:
+            raise ValueError("HOMEYOU_MONITOR_ACCOUNTS must be valid JSON, such as a short link ID mapped to an account name.") from None
         if not isinstance(names, dict) or any(
             not re.fullmatch(r"[a-zA-Z0-9]+", code) or not isinstance(name, str)
             or not 1 <= len(name) <= 64 or not name.isprintable() or code.casefold() in name.casefold()
             for code, name in names.items()
         ):
-            raise ValueError("Invalid account labels.")
+            raise ValueError("HOMEYOU_MONITOR_ACCOUNTS must map short link IDs to names of up to 64 characters. Use only the ID as the key and keep it out of the display name.")
         configured_link = os.getenv("HOMEYOU_SESSION_SHORT_LINK", "")
         configured_account = re.fullmatch(
             r"https://(?:homeyou\.com|www\.homeyou\.com|pro\.homeyou\.com)/r/([a-zA-Z0-9]+)/?",
@@ -341,8 +355,8 @@ def worker_reporting(monitor):
         )
         if configured_account:
             names.setdefault(configured_account[1], None)
-    except ValueError:
-        logging.warning("Worker reporting settings are invalid. Local scheduled saves will continue.")
+    except ValueError as error:
+        logging.warning("%s Local scheduled saves will continue.", error)
         yield None
         return
 
