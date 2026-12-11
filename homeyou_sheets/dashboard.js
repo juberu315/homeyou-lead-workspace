@@ -24,6 +24,12 @@ let jobs = [];
 let received = false;
 let editing = null;
 let workerSnapshot = '';
+let fleet = [];
+let centralPage = 'overview';
+let centralActivity = null;
+let historyPage = 1;
+const historyPageSize = 10;
+const historyFields = ['date', 'station', 'worker', 'state', 'search'];
 let remoteTarget = null;
 
 const remoteActions = {
@@ -290,51 +296,380 @@ async function refreshWorkers() {
     const response = await fetch('/api/workers');
     if (!response.ok) throw new Error();
     const snapshot = await response.text();
+    const recovering = find('#remote-status').classList.contains('error');
     setMessage(find('#remote-status'), '');
-    if (snapshot === workerSnapshot) return;
+    if (snapshot === workerSnapshot && !recovering) return;
     const { workers } = JSON.parse(snapshot);
     workerSnapshot = snapshot;
-    section.hidden = !workers.length;
-    find('#monitor-link').hidden = section.hidden;
-    const accounts = workers.reduce((count, worker) => count + worker.accounts.length, 0);
-    const online = workers.filter(worker => worker.state === 'Online').length;
-    find('#remote-summary').textContent = online + ' of ' + workers.length + ' workers online · ' + accounts
-      + (accounts === 1 ? ' account' : ' accounts');
-    find('#remote-workers').replaceChildren(...workers.flatMap(worker => {
-      const reports = worker.accounts.length ? worker.accounts : [null];
-      return reports.map(account => {
-        const row = element('tr');
-        const server = element('td');
-        server.append(element('strong', worker.worker), element('span', worker.last_check
-          ? checkTime.format(worker.last_check * 1000) : 'No check-in yet', 'cell-note'));
-        const status = element('td');
-        const badge = element('span', worker.state, 'badge');
-        badge.dataset.state = worker.state.toLowerCase();
-        status.append(badge);
-        const save = element('td', account?.state || '—');
-        if (worker.state === 'Offline' && account) save.append(element('span', 'Last reported', 'cell-note'));
-        const result = element('td');
-        const resultBadge = element('span', account?.last_result || '—', account?.last_result ? 'badge' : '');
-        if (account?.last_result) resultBadge.dataset.state = account.last_result.toLowerCase();
-        result.append(resultBadge);
-        const command = account?.command;
-        if (command) {
-          const commandLine = element('div', '', 'result-command');
-          const commandBadge = element('span', command.state, 'badge');
-          commandBadge.dataset.state = command.state.toLowerCase();
-          commandLine.append(commandBadge, element('span', commandDescription(command), 'cell-note'));
-          result.append(commandLine);
-        }
-        row.append(server, element('td', account?.name || '—'), status, save,
-          element('td', account?.next_run ? checkTime.format(account.next_run * 1000) : '—'), result,
-          remoteControls(worker, account));
-        return row;
-      });
-    }));
+    fleet = workers;
+    const stationFilter = find('#remote-station-filter');
+    const selectedStation = stationFilter.value;
+    const stations = [...new Set(workers.map(worker => worker.station).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    stationFilter.replaceChildren(new Option('All stations', ''), ...stations.map(station => new Option(station, station)));
+    if (stations.includes(selectedStation)) stationFilter.value = selectedStation;
+    const central = document.body.dataset.mode === 'central';
+    section.hidden = central ? centralPage !== 'overview' : !workers.length;
+    find('#monitor-link').hidden = central || section.hidden;
+    find('#remote-total').textContent = workers.length;
+    for (const state of ['Online', 'Waiting', 'Offline']) {
+      find('#remote-' + state.toLowerCase()).textContent = workers.filter(worker => worker.state === state).length;
+    }
+    find('#remote-scheduled').textContent = workers.flatMap(worker => worker.accounts).filter(hasSchedule).length;
+    renderFleet();
+    if (centralPage === 'analytics' && centralActivity) renderAnalytics();
+    if (centralPage === 'history' && centralActivity) renderHistory();
   } catch {
-    if (!section.hidden) setMessage(find('#remote-status'), 'Could not refresh VPS status. The dashboard will retry.', true);
+    if (!section.hidden) {
+      setMessage(find('#remote-status'), 'Connection lost. Showing the last known status. Controls will return after the next successful refresh.', true);
+      renderFleet();
+    }
   }
 }
+
+const analyticsFields = ['commands', 'completed', 'issues', 'leads_added'];
+const shortAnalyticsDate = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+const analyticsNumber = new Intl.NumberFormat('en-US');
+
+function analyticsCounts(records) {
+  return Object.fromEntries(analyticsFields.map(key => [key, records.reduce((sum, record) => sum + record[key], 0)]));
+}
+
+function analyticsGroups(records, key) {
+  const groups = new Map();
+  for (const record of records) {
+    const name = key(record);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(record);
+  }
+  return [...groups].map(([name, group]) => ({name, ...analyticsCounts(group)}))
+    .sort((a, b) => b.commands - a.commands || a.name.localeCompare(b.name));
+}
+
+function analyticsSelection() {
+  const count = Number(find('#analytics-range').value);
+  const days = Array.from({length: count}, (_, index) => {
+    const day = new Date(centralActivity.today + 'T00:00:00Z');
+    day.setUTCDate(day.getUTCDate() - count + index + 1);
+    return day.toISOString().slice(0, 10);
+  });
+  return {days, records: centralActivity.daily.filter(record => record.day >= days[0] && record.day <= days.at(-1))};
+}
+
+function renderAnalytics() {
+  const { days, records } = analyticsSelection();
+  const totals = analyticsCounts(records);
+  const percentage = (amount) => totals.commands ? (100 * amount / totals.commands).toFixed(1) + '%' : '—';
+  const figures = [
+    ['Commands requested', totals.commands, '▤'],
+    ['Completed', totals.completed, '✓'],
+    ['Need attention', totals.issues, '!'],
+    ['Completion rate', percentage(totals.completed), '◷'],
+    ['Leads added', totals.leads_added, '▦'],
+  ];
+  find('#analytics-metrics').replaceChildren(...figures.map(([label, total, symbol]) => {
+    const card = element('div', '', 'card history-metric');
+    const icon = element('span', symbol, 'metric-symbol');
+    icon.setAttribute('aria-hidden', 'true');
+    card.append(icon, element('span', label), element('strong', typeof total === 'number' ? analyticsNumber.format(total) : total));
+    return card;
+  }));
+  find('#analytics-export').disabled = !records.length;
+  const outcomes = [
+    ['Completed', totals.completed, 'completed'],
+    ['Awaiting a result', totals.commands - totals.completed - totals.issues, 'queued'],
+    ['Need attention', totals.issues, 'failed'],
+  ];
+  find('#analytics-outcomes').replaceChildren(...outcomes.map(([label, count, state]) => {
+    const item = element('li');
+    const marker = element('span', '', 'outcome-marker');
+    marker.dataset.state = state;
+    marker.setAttribute('aria-hidden', 'true');
+    item.append(marker, element('span', label), element('strong', analyticsNumber.format(count)), element('small', percentage(count)));
+    return item;
+  }));
+  find('#analytics-ring-total').textContent = analyticsNumber.format(totals.commands);
+  const ring = find('#analytics-ring');
+  ring.style.setProperty('--completed', totals.commands ? percentage(totals.completed) : '0%');
+  ring.style.setProperty('--issues-end', totals.commands ? percentage(totals.completed + totals.issues) : '0%');
+  ring.classList.toggle('empty-ring', !totals.commands);
+
+  const byDay = new Map(analyticsGroups(records, record => record.day).map(group => [group.name, group]));
+  const max = Math.max(1, ...Array.from(byDay.values(), group => group.commands));
+  const chart = find('#analytics-days');
+  chart.style.setProperty('--day-count', days.length);
+  chart.replaceChildren(...(records.length ? days.map(day => {
+    const { commands = 0, completed = 0 } = byDay.get(day) || {};
+    const label = shortAnalyticsDate.format(new Date(day + 'T00:00:00Z'));
+    const item = element('li');
+    item.setAttribute('aria-label', `${label}: ${commands} requested, ${completed} completed`);
+    const bars = element('span', '', 'analytics-day-bars');
+    bars.setAttribute('aria-hidden', 'true');
+    bars.title = `${label} · ${commands} requested · ${completed} completed`;
+    for (const count of [commands, completed]) {
+      const bar = element('span');
+      bar.style.height = (100 * count / max) + '%';
+      bars.append(bar);
+    }
+    item.append(bars, element('small', label));
+    return item;
+  }) : [element('li', 'No commands in this date range.', 'analytics-empty')]));
+
+  const stations = new Map(fleet.map(worker => [worker.worker, worker.station || 'Unassigned']));
+  const grouped = analyticsGroups(records, record => stations.get(record.worker) || 'Unassigned');
+  find('#analytics-stations').replaceChildren(...(grouped.length ? grouped.map(station => {
+    const item = element('li');
+    const bar = element('span', '', 'analytics-bar');
+    const fill = element('span');
+    fill.style.width = percentage(station.commands);
+    bar.setAttribute('aria-hidden', 'true');
+    bar.append(fill);
+    item.append(element('span', station.name), bar, element('strong', analyticsNumber.format(station.commands)));
+    return item;
+  }) : [element('li', 'No station activity in this date range.', 'analytics-empty')]));
+
+  const workers = analyticsGroups(records, record => record.worker);
+  const rows = workers.map(worker => {
+    const row = element('tr');
+    row.append(element('th', worker.name), ...analyticsFields.map(key => element('td', analyticsNumber.format(worker[key]))));
+    row.firstElementChild.scope = 'row';
+    return row;
+  });
+  if (!rows.length) {
+    const row = element('tr');
+    const cell = element('td', 'No worker activity in this date range.');
+    cell.colSpan = 5;
+    row.append(cell);
+    rows.push(row);
+  }
+  find('#analytics-workers').replaceChildren(...rows);
+}
+
+function exportAnalytics() {
+  const { records } = analyticsSelection();
+  const rows = [['Pacific date', 'Worker', 'Commands requested', 'Completed', 'Need attention', 'Leads added']];
+  for (const record of [...records].sort((a, b) => a.day.localeCompare(b.day) || a.worker.localeCompare(b.worker))) {
+    rows.push([record.day, record.worker, ...analyticsFields.map(key => record[key])]);
+  }
+  downloadCsv(rows, 'homeyou-command-analytics.csv');
+}
+
+function historyRecords() {
+  const [days, station, worker, state, query] = historyFields.map(field => find('#history-' + field).value);
+  const search = query.trim().toLowerCase();
+  const firstDay = new Date(pacificDate.format(new Date()) + 'T00:00:00Z');
+  if (days) firstDay.setUTCDate(firstDay.getUTCDate() - Number(days) + 1);
+  const since = days ? firstDay.toISOString().slice(0, 10) : '';
+  const stations = new Map(fleet.map(item => [item.worker, item.station || '']));
+  return centralActivity.history.map(command => ({...command, station: stations.get(command.worker) || ''})).filter(command =>
+    (!station || command.station === station) && (!worker || command.worker === worker) &&
+    (!state || command.state === state) && (!since || pacificDate.format(new Date(command.created * 1000)) >= since) &&
+    [command.worker, command.account, command.station, remoteActions[command.action].label].join(' ').toLowerCase().includes(search)
+  );
+}
+
+function historyOptions(selector, label, values) {
+  const select = find(selector);
+  const current = select.value;
+  const choices = [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (choices.join('\n') === [...select.options].slice(1).map(option => option.value).join('\n')) return;
+  select.replaceChildren(new Option(label, ''), ...choices.map(value => new Option(value, value)));
+  if (choices.includes(current)) select.value = current;
+}
+
+function historyDetails(command) {
+  const params = command.params;
+  if (command.action === 'save' && params?.start && params?.end) {
+    return params.start === params.end ? formatDay(params.start) : formatDay(params.start) + ' – ' + formatDay(params.end);
+  }
+  if (command.action === 'start' && params?.time) return 'Daily at ' + clockTime(params.time) + ' PT';
+  return '';
+}
+
+function renderHistory() {
+  if (!centralActivity) return;
+  const list = find('#command-history');
+  historyOptions('#history-station', 'All stations', fleet.map(worker => worker.station));
+  historyOptions('#history-worker', 'All workers', centralActivity.history.map(command => command.worker));
+  const totals = centralActivity.totals;
+  const metrics = [['Commands', totals.commands, '▤'], ['Completed', totals.completed, '✓'],
+    ['Need attention', totals.issues, '!'], ['Leads added', totals.leads_added, '▦']];
+  find('#history-metrics').replaceChildren(...metrics.map(([label, total, symbol]) => {
+    const card = element('div', '', 'card history-metric');
+    const icon = element('span', symbol, 'metric-symbol');
+    icon.setAttribute('aria-hidden', 'true');
+    card.append(icon, element('span', label), element('strong', String(total)));
+    return card;
+  }));
+  const records = historyRecords();
+  const pages = Math.ceil(records.length / historyPageSize) || 1;
+  historyPage = Math.min(historyPage, pages);
+  const start = (historyPage - 1) * historyPageSize;
+  const visible = records.slice(start, start + historyPageSize);
+  find('#history-clear').hidden = !historyFields.some(field => find('#history-' + field).value);
+  find('#history-count').textContent = records.length ? `Showing ${start + 1}–${start + visible.length} of ${records.length} commands` : '0 commands shown';
+  find('#history-page-number').textContent = `${historyPage} / ${pages}`;
+  find('#history-prev').disabled = historyPage === 1;
+  find('#history-next').disabled = historyPage === pages;
+  find('#history-export').disabled = !records.length;
+  list.replaceChildren(...visible.map(command => {
+    const row = element('tr');
+    const requested = element('td');
+    const time = element('time', checkTime.format(command.created * 1000));
+    time.dateTime = new Date(command.created * 1000).toISOString();
+    requested.append(time);
+    const target = element('td');
+    target.append(element('strong', remoteActions[command.action].label), element('small', command.account));
+    const details = historyDetails(command);
+    if (details) target.append(element('small', details));
+    const state = element('td');
+    state.append(statusBadge(command.state));
+    row.append(requested, target, element('td', command.station || '—'), element('td', command.worker), state,
+      element('td', String(command.result?.added ?? '—')), element('td', command.result ? commandDescription(command) : '—'));
+    return row;
+  }));
+  if (!records.length) {
+    const row = element('tr');
+    const empty = element('td', centralActivity.history.length ? 'No commands match these filters.' : 'No dashboard commands recorded yet.', 'fleet-empty');
+    empty.colSpan = find('.history-table thead tr').cells.length;
+    row.append(empty);
+    list.append(row);
+  }
+}
+
+function exportHistory() {
+  const rows = [['Requested (PT)', 'Command', 'Account', 'Schedule or lead dates', 'Station', 'Worker', 'Status', 'Leads added', 'Result']];
+  for (const command of historyRecords()) {
+    rows.push([checkTime.format(command.created * 1000), remoteActions[command.action].label, command.account,
+      historyDetails(command), command.station, command.worker, command.state, command.result?.added ?? '',
+      command.result ? commandDescription(command) : '']);
+  }
+  downloadCsv(rows, 'homeyou-command-history.csv');
+}
+
+function downloadCsv(rows, filename) {
+  const csv = rows.map(row => row.map(value => {
+    const text = String(value);
+    const safe = /^[\s]*[=+@-]/.test(text) || /^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  }).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
+  const link = element('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function refreshActivity() {
+  const page = centralPage;
+  if (page === 'overview') return;
+  const feedback = find('#' + page + '-feedback');
+  try {
+    const response = await fetch('/api/worker-activity');
+    if (!response.ok) throw new Error();
+    centralActivity = await response.json();
+    if (!centralActivity) throw new Error();
+    setMessage(feedback, '');
+    if (centralPage === 'analytics') renderAnalytics();
+    if (centralPage === 'history') renderHistory();
+  } catch {
+    setMessage(feedback, 'Could not load command records. The dashboard will retry.', true);
+  }
+}
+
+function showCentralPage() {
+  const page = location.hash.slice(1);
+  centralPage = ['analytics', 'history'].includes(page) ? page : 'overview';
+  find('#workspace-title').textContent = {overview: 'VPS workers', analytics: 'Analytics', history: 'History'}[centralPage];
+  find('#workspace-description').textContent = {
+    overview: 'Monitor your workers and manage Homeyou saves.',
+    analytics: 'Review worker health and command activity.',
+    history: 'Find recent commands and review their results.'
+  }[centralPage];
+  document.querySelectorAll('#central-pages a').forEach(link => {
+    if (link.dataset.page === centralPage) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  find('#vps-monitor').hidden = centralPage !== 'overview';
+  find('#analytics-page').hidden = centralPage !== 'analytics';
+  find('#history-page').hidden = centralPage !== 'history';
+  if (centralPage !== 'overview') {
+    if (!centralActivity) setMessage(find('#' + centralPage + '-feedback'), 'Loading command records…');
+    refreshActivity();
+  }
+}
+
+function needsAttention(worker) {
+  return worker.state === 'Offline' || worker.accounts.some(account =>
+    account.last_result === 'Failed' || ['Failed', 'Expired', 'Unconfirmed'].includes(account.command?.state)
+  );
+}
+
+function statusBadge(state) {
+  const badge = element('span', state, 'badge');
+  badge.dataset.state = state.toLowerCase();
+  return badge;
+}
+
+function hasSchedule(account) {
+  return account?.next_run != null || ['Scheduled', 'Running'].includes(account?.state);
+}
+
+function renderFleet() {
+  const filter = find('#remote-filter').value;
+  const station = find('#remote-station-filter').value;
+  const scheduleFilter = find('#remote-schedule-filter').value;
+  const query = find('#remote-search').value.trim().toLowerCase();
+  const workers = fleet.filter(worker =>
+    (!filter || (filter === 'attention' ? needsAttention(worker) : worker.state === filter)) &&
+    (!station || worker.station === station) &&
+    [worker.worker, worker.address, worker.station, ...worker.accounts.map(account => account.name)]
+      .some(value => value?.toLowerCase().includes(query))
+  ).sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)));
+  const rows = workers.flatMap(worker => (worker.accounts.length ? worker.accounts : [null])
+    .filter(account => !scheduleFilter || (hasSchedule(account) ? 'scheduled' : 'unscheduled') === scheduleFilter)
+    .map(account => renderFleetAccount(worker, account)));
+  find('#remote-summary').textContent = rows.length + (rows.length === 1 ? ' row' : ' rows') + ' · Refreshes every 5 seconds';
+  const list = find('#remote-workers');
+  if (!rows.length) {
+    const empty = element('td', fleet.length ? 'No workers match these filters.' : 'No workers are registered.', 'fleet-empty');
+    empty.colSpan = find('.fleet-table thead tr').cells.length;
+    const row = element('tr');
+    row.append(empty);
+    rows.push(row);
+  }
+  list.replaceChildren(...rows);
+}
+
+function renderFleetAccount(worker, account) {
+  const row = element('tr', '', 'fleet-worker');
+  row.dataset.state = worker.state.toLowerCase();
+  const identity = element('th');
+  identity.scope = 'row';
+  identity.append(element('strong', worker.worker));
+  if (worker.address) identity.append(element('small', worker.address));
+  const status = element('td');
+  const check = worker.last_check ? checkTime.format(worker.last_check * 1000) : 'No check-in yet';
+  status.append(statusBadge(worker.state), element('small', check));
+  const schedule = element('td');
+  if (account) schedule.append(statusBadge(account.state));
+  else schedule.textContent = '—';
+  const result = element('td');
+  if (account?.last_result) result.append(statusBadge(account.last_result));
+  else result.textContent = '—';
+  const command = element('td');
+  if (account?.command) command.append(statusBadge(account.command.state), element('small', commandDescription(account.command)));
+  else command.textContent = '—';
+  row.append(identity, element('td', worker.station || '—', 'fleet-station'), element('td', account?.name || '—'), status, schedule,
+    element('td', account?.next_run ? checkTime.format(account.next_run * 1000) : '—'),
+    result, command, remoteControls(worker, account));
+  return row;
+}
+
+find('#remote-search').addEventListener('input', renderFleet);
+find('#remote-filter').addEventListener('change', renderFleet);
+find('#remote-station-filter').addEventListener('change', renderFleet);
+find('#remote-schedule-filter').addEventListener('change', renderFleet);
 
 function commandDescription(command) {
   const action = remoteActions[command.action].label;
@@ -348,18 +683,21 @@ function commandDescription(command) {
 }
 
 function remoteControls(worker, account) {
-  const cell = element('td');
+  const cell = element('td', '', 'fleet-controls');
   if (!account?.key) {
     cell.append(element('span', account ? 'View only' : '—', 'cell-note'));
     return cell;
   }
   const controls = element('div', '', 'remote-actions');
+  const reason = find('#remote-status').classList.contains('error') ? 'Status unavailable'
+    : worker.state !== 'Online' ? 'Worker is not online'
+      : ['Queued', 'Sent'].includes(account.command?.state) ? 'Command in progress' : '';
   for (const [action, config] of Object.entries(remoteActions)) {
     const button = element('button', '', 'icon-button ' + (action === 'stop' ? 'danger' : 'secondary'));
     button.type = 'button';
     button.title = config.label + ' for ' + account.name + ' on ' + worker.worker;
     button.setAttribute('aria-label', button.title);
-    button.disabled = worker.state !== 'Online' || ['Queued', 'Sent'].includes(account.command?.state);
+    button.disabled = Boolean(reason);
     const icon = element('span', '', 'icon icon-' + config.icon);
     icon.setAttribute('aria-hidden', 'true');
     button.append(icon);
@@ -367,6 +705,7 @@ function remoteControls(worker, account) {
     controls.append(button);
   }
   cell.append(controls);
+  if (reason) cell.append(element('small', reason));
   return cell;
 }
 
@@ -378,6 +717,12 @@ function openRemoteCommand(worker, account, action) {
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   remoteForm.elements.start.value = remoteForm.elements.end.value = yesterday.toISOString().slice(0, 10);
   find('#remote-heading').textContent = remoteActions[action].label;
+  const submit = find('#remote-submit');
+  submit.setAttribute('aria-label', remoteActions[action].label);
+  submit.title = remoteActions[action].label;
+  submit.firstElementChild.className = 'icon icon-' + remoteActions[action].icon;
+  submit.classList.toggle('danger', action === 'stop');
+  submit.classList.toggle('primary', action !== 'stop');
   find('#remote-target').textContent = account.name + ' · ' + worker.worker;
   find('#remote-dates').hidden = action !== 'save';
   remoteForm.elements.start.disabled = remoteForm.elements.end.disabled = action !== 'save';
@@ -508,8 +853,25 @@ if (document.body.dataset.mode === 'central') {
   document.title = 'Central Lead Workspace · Homeyou';
   find('#workspace-title').textContent = 'Central lead workspace';
   find('#workspace-description').textContent = 'Monitor your VPS workers and manage account saves from one dashboard.';
-  find('#vps-monitor').hidden = false;
+  find('#central-pages').hidden = false;
   find('#remote-summary').textContent = 'Checking workers…';
+  const resetHistoryPage = () => { historyPage = 1; renderHistory(); };
+  for (const field of historyFields) {
+    find('#history-' + field).addEventListener(field === 'search' ? 'input' : 'change', resetHistoryPage);
+  }
+  find('#history-clear').addEventListener('click', () => {
+    for (const field of historyFields) find('#history-' + field).value = '';
+    resetHistoryPage();
+    find('#history-search').focus();
+  });
+  find('#history-prev').addEventListener('click', () => { historyPage--; renderHistory(); });
+  find('#history-next').addEventListener('click', () => { historyPage++; renderHistory(); });
+  find('#history-export').addEventListener('click', exportHistory);
+  find('#analytics-range').addEventListener('change', () => { if (centralActivity) renderAnalytics(); });
+  find('#analytics-export').addEventListener('click', exportAnalytics);
+  window.addEventListener('hashchange', showCentralPage);
+  showCentralPage();
+  setInterval(refreshActivity, 5000);
 } else {
   renderAccounts();
   refreshSchedules();

@@ -19,6 +19,7 @@ from gspread.exceptions import GSpreadException
 import requests
 
 from .account_leads import LeadSheetError, save_account_leads
+from .alerts import alert_addresses
 from .monitor import MonitorStore, worker_registry, worker_reporting
 from .scheduler import Scheduler, sheet_write
 
@@ -182,7 +183,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/workers":
             workers = self.server.monitor_store.workers(self.server.worker_registry) if self.server.monitor_store else []
+            try:
+                addresses = alert_addresses()
+            except ValueError:
+                addresses = {}
+            try:
+                configured_stations = json.loads(os.getenv("HOMEYOU_MONITOR_STATIONS") or "{}")
+            except ValueError:
+                configured_stations = {}
+            stations = configured_stations if isinstance(configured_stations, dict) else {}
+            for worker in workers:
+                worker["address"] = addresses.get(worker["worker"])
+                station = stations.get(worker["worker"])
+                worker["station"] = station.strip() if isinstance(station, str) and station.isprintable() else None
             self.send_content(200, "application/json", json.dumps({"workers": workers}).encode())
+            return
+        if self.path == "/api/worker-activity":
+            activity = self.server.monitor_store.activity(self.server.worker_registry) if self.server.monitor_store else None
+            self.send_content(200, "application/json", json.dumps(activity).encode())
             return
         asset = DASHBOARD_FILES.get(self.path)
         if asset is None:

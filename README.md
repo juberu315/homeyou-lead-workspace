@@ -89,6 +89,11 @@ time, or stop all daily saves for that account on the selected VPS. The
 worker collects commands on its next check-in. The dashboard shows their
 status and result. Workers without control enabled show **View only**.
 
+To display and filter by station in central Overview, set
+`HOMEYOU_MONITOR_STATIONS='{"west-vps":"US West","east-vps":"US East"}'` in
+the central `.env` and restart the dashboard. Use the same worker IDs as in
+`HOMEYOU_MONITOR_WORKERS`.
+
 An undelivered command expires after 15 minutes. A delivered command
 without a result after 15 minutes is shown as **Unconfirmed**. Check the
 account's state and Google Sheet before submitting it again. The receiver

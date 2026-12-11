@@ -21,6 +21,17 @@
       </nav>
     </div>
   </header>
+  <aside class="central-sidebar" aria-label="Homeyou workspace">
+    <a class="brand" href="#overview" aria-label="Homeyou overview">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Homeyou <span class="sidebar-subtitle">Lead Workspace</span></span>
+    </a>
+    <nav class="central-pages" aria-label="Central dashboard pages" id="central-pages" hidden>
+      <a href="#overview" data-page="overview"><span class="nav-glyph" aria-hidden="true">▤</span>Overview</a>
+      <a href="#analytics" data-page="analytics"><span class="nav-glyph" aria-hidden="true">▥</span>Analytics</a>
+      <a href="#history" data-page="history"><span class="nav-glyph" aria-hidden="true">◷</span>History</a>
+    </nav>
+  </aside>
   <main>
     <div class="intro">
       <div>
@@ -48,17 +59,112 @@
       </div>
     </section>
 
-    <section class="card activity vps-monitor" id="vps-monitor" aria-labelledby="worker-heading" hidden>
-      <div class="activity-header">
-        <div><h2 id="worker-heading">VPS monitor</h2><p id="remote-summary"></p></div>
+    <section class="vps-monitor" id="vps-monitor" aria-labelledby="worker-heading" hidden>
+      <div class="fleet-summary">
+        <div><span class="metric-symbol" aria-hidden="true">▤</span><span>Total workers</span><strong id="remote-total">—</strong></div>
+        <div><span class="metric-symbol" aria-hidden="true">●</span><span>Online</span><strong id="remote-online">—</strong></div>
+        <div><span class="metric-symbol" aria-hidden="true">◷</span><span>Waiting</span><strong id="remote-waiting">—</strong></div>
+        <div><span class="metric-symbol" aria-hidden="true">!</span><span>Offline</span><strong id="remote-offline">—</strong></div>
+        <div><span class="metric-symbol" aria-hidden="true">▦</span><span>Scheduled accounts</span><strong id="remote-scheduled">—</strong></div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">Server / last check-in</th><th scope="col">Account</th><th scope="col">Worker</th><th scope="col">Save status</th><th scope="col">Next run (PT)</th><th scope="col">Last result</th><th scope="col">Controls</th></tr></thead>
+      <div class="fleet-toolbar">
+        <div><h2 id="worker-heading">Worker list</h2><p id="remote-summary">Checking workers…</p></div>
+        <div class="filters">
+          <label class="sr-only" for="remote-search">Search workers and accounts</label>
+          <input type="search" id="remote-search" placeholder="Search worker, station, or account">
+          <label class="sr-only" for="remote-filter">Filter workers</label>
+          <select id="remote-filter"><option value="">All workers</option><option value="attention">Need attention</option><option value="Online">Online</option><option value="Offline">Offline</option><option value="Waiting">Waiting</option></select>
+          <label class="sr-only" for="remote-station-filter">Filter by station</label>
+          <select id="remote-station-filter"><option value="">All stations</option></select>
+          <label class="sr-only" for="remote-schedule-filter">Filter by schedule</label>
+          <select id="remote-schedule-filter"><option value="">All schedules</option><option value="scheduled">Scheduled</option><option value="unscheduled">Unscheduled</option></select>
+        </div>
+      </div>
+      <details class="fleet-guide">
+        <summary>How to read this dashboard</summary>
+        <div>
+          <p><strong>Waiting</strong> means the worker has never checked in. <strong>Offline</strong> means its last check-in was at least three minutes ago.</p>
+          <p><strong>Queued</strong> commands are waiting for the worker. <strong>Sent</strong> commands are waiting for a result. For <strong>Unconfirmed</strong> commands, check Google Sheets or the schedule before retrying.</p>
+          <p><strong>Save to Sheets now</strong> runs once for the date range you choose. <strong>Start daily saves</strong> sets up a recurring save for the previous Pacific day. <strong>Stop daily saves</strong> cancels future runs.</p>
+        </div>
+      </details>
+      <p class="feedback" id="remote-status" role="status"></p>
+      <div class="fleet-table-wrap" tabindex="0" role="region" aria-label="Scrollable VPS worker list">
+        <table class="fleet-table" aria-labelledby="worker-heading">
+          <thead><tr><th scope="col">Worker</th><th scope="col">Station</th><th scope="col">Account</th><th scope="col">Status</th><th scope="col">Schedule</th><th scope="col">Next run</th><th scope="col">Last save</th><th scope="col">Latest command</th><th scope="col">Actions</th></tr></thead>
           <tbody id="remote-workers"></tbody>
         </table>
       </div>
-      <p class="feedback" id="remote-status" role="status"></p>
+    </section>
+
+    <section id="analytics-page" aria-labelledby="analytics-heading" hidden>
+      <div class="analytics-heading">
+        <div class="page-heading"><h2 id="analytics-heading">Command performance</h2><p>Review dashboard command results and leads added through Save now.</p></div>
+        <div class="filters analytics-filters">
+          <label for="analytics-range">Date range (Pacific) <select id="analytics-range"><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select></label>
+          <button type="button" class="filter-clear history-export" id="analytics-export" disabled><span class="icon icon-download" aria-hidden="true"></span>Export CSV</button>
+        </div>
+      </div>
+      <p class="feedback" id="analytics-feedback" role="status"></p>
+      <div class="analytics-metrics" id="analytics-metrics"></div>
+      <div class="analytics-panels">
+        <section class="card analytics-chart" aria-labelledby="analytics-chart-title">
+          <h3 id="analytics-chart-title">Command activity</h3>
+          <p class="analytics-key"><span>Requested</span><span>Completed</span></p>
+          <ul id="analytics-days"></ul>
+        </section>
+        <section class="card analytics-outcomes" aria-labelledby="analytics-outcomes-title">
+          <h3 id="analytics-outcomes-title">Command outcomes</h3>
+          <div class="outcome-ring" id="analytics-ring" aria-hidden="true"><div><strong id="analytics-ring-total">0</strong><small>Commands</small></div></div>
+          <ul id="analytics-outcomes"></ul>
+        </section>
+      </div>
+      <div class="analytics-panels analytics-breakdowns">
+        <section class="card" aria-labelledby="analytics-stations-title">
+          <h3 id="analytics-stations-title">Commands by station</h3>
+          <ul class="station-breakdown" id="analytics-stations"></ul>
+        </section>
+        <section class="card" aria-labelledby="analytics-workers-title">
+          <h3 id="analytics-workers-title">Worker performance</h3>
+          <div class="analytics-table-wrap" tabindex="0" role="region" aria-label="Scrollable worker performance">
+            <table class="analytics-table" aria-labelledby="analytics-workers-title">
+              <thead><tr><th scope="col">Worker</th><th scope="col">Commands</th><th scope="col">Completed</th><th scope="col">Need attention</th><th scope="col">Leads added</th></tr></thead>
+              <tbody id="analytics-workers"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="history-page" aria-labelledby="history-heading" hidden>
+      <div class="history-heading">
+        <div class="page-heading"><h2 id="history-heading">Command history</h2><p>Up to 100 recent commands from the past 30 Pacific calendar days.</p></div>
+        <button type="button" class="filter-clear history-export" id="history-export" disabled><span class="icon icon-download" aria-hidden="true"></span>Export CSV</button>
+      </div>
+      <div class="history-metrics" id="history-metrics" aria-label="30-day command summary"></div>
+      <div class="history-filters filters">
+        <label for="history-date">Requested <select id="history-date"><option value="">Last 30 days</option><option value="7">Last 7 days</option><option value="1">Today</option></select></label>
+        <label for="history-station">Station <select id="history-station"><option value="">All stations</option></select></label>
+        <label for="history-worker">Worker <select id="history-worker"><option value="">All workers</option></select></label>
+        <label for="history-state">Status <select id="history-state"><option value="">All statuses</option><option>Completed</option><option>Failed</option><option>Queued</option><option>Sent</option><option>Expired</option><option>Unconfirmed</option></select></label>
+        <label for="history-search">Worker or account <input id="history-search" type="search" placeholder="Search history"></label>
+        <button type="button" class="filter-clear" id="history-clear" hidden>Clear filters</button>
+      </div>
+      <p class="feedback" id="history-feedback" role="status"></p>
+      <div class="fleet-table-wrap" tabindex="0" role="region" aria-label="Scrollable command history">
+        <table class="fleet-table history-table" aria-labelledby="history-heading">
+          <thead><tr><th scope="col">Requested (PT)</th><th scope="col">Command / Account</th><th scope="col">Station</th><th scope="col">Worker</th><th scope="col">Status</th><th scope="col">Leads added</th><th scope="col">Result</th></tr></thead>
+          <tbody id="command-history"></tbody>
+        </table>
+      </div>
+      <div class="history-footer">
+        <p class="history-count" id="history-count" aria-live="polite"></p>
+        <nav class="history-pagination" aria-label="History pagination">
+          <button type="button" class="filter-clear" id="history-prev" disabled>‹ Previous</button>
+          <span id="history-page-number"></span>
+          <button type="button" class="filter-clear" id="history-next" disabled>Next ›</button>
+        </nav>
+      </div>
     </section>
 
     <div class="workspace local-only">

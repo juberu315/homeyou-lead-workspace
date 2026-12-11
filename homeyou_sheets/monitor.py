@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +14,7 @@ import sqlite3
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 import requests
@@ -125,6 +127,50 @@ class MonitorStore:
                 "INSERT INTO commands(id, worker, account, created, params) VALUES (?, ?, ?, ?, ?)",
                 (uuid4().hex, worker, account, now, json.dumps(params)),
             )
+
+    def activity(self, registry):
+        now = now_timestamp()
+        pacific = ZoneInfo("America/Los_Angeles")
+        today = datetime.fromtimestamp(now, pacific).date()
+        start = datetime.combine(today - timedelta(days=29), datetime.min.time(), pacific)
+        history = []
+        totals = {"commands": 0, "completed": 0, "issues": 0, "leads_added": 0}
+        daily = {}
+        days = {(today - timedelta(days=offset)).isoformat(): 0 for offset in range(6, -1, -1)}
+        with closing(connect(self.path)) as db:
+            names = {(worker, account["key"]): account["name"]
+                     for worker, payload in db.execute("SELECT worker, accounts FROM reports")
+                     for account in json.loads(payload) if "key" in account}
+            rows = db.execute("""
+                SELECT worker, account, created, sent, params, result FROM commands
+                WHERE created >= ? ORDER BY created DESC, rowid DESC
+            """, (int(start.timestamp()),))
+            for worker, account, created, sent, params, result in rows:
+                if worker not in registry:
+                    continue
+                result = json.loads(result) if result else None
+                state = command_state(now, created, sent, result)
+                day = datetime.fromtimestamp(created, pacific).date().isoformat()
+                bucket = daily.setdefault((day, worker), dict.fromkeys(totals, 0))
+                counts = {"commands": 1, "completed": int(state == "Completed"),
+                          "issues": int(state in {"Failed", "Expired", "Unconfirmed"}),
+                          "leads_added": result["added"] if result and result["outcome"] == "saved" else 0}
+                for key, count in counts.items():
+                    totals[key] += count
+                    bucket[key] += count
+                if day in days:
+                    days[day] += 1
+                if len(history) < 100:
+                    params = json.loads(params)
+                    history.append({
+                        "worker": worker, "account": names.get((worker, account), "Account " + account[:8]),
+                        "created": created, "state": state, "action": params["action"], "params": params,
+                        "result": result,
+                    })
+        return {
+            "history": history, "totals": totals, "days": days, "today": today.isoformat(),
+            "daily": [{"day": day, "worker": worker, **counts} for (day, worker), counts in daily.items()],
+        }
 
     def exchange(self, worker, accounts, result, poll):
         now = now_timestamp()
